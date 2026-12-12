@@ -1,10 +1,19 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { chapters } from '../data/curriculum'
 import type { Assignment } from '../lib/types'
 import { useAppState } from '../hooks/useAppState'
 import { useSettings } from '../hooks/useAppState'
 import { Badge, Button, Card, EmptyState, SectionHead, Tabs } from '../components/UI'
 import { formatDate, uid } from '../lib/storage'
+import {
+  backendConfigured,
+  createAnnouncement,
+  createAssignment,
+  getSession,
+  listAnnouncements,
+  listAssignments,
+} from '../lib/backend'
+import type { AnnouncementRow, AssignmentRow } from '../lib/backend'
 
 const CLASSES = [
   { id: 'c1', name: 'گروه نمونه ۱', students: 26, level: 'متوسط' },
@@ -21,6 +30,30 @@ export function Teacher() {
   const [dueDate, setDueDate] = useState('')
   const [announcement, setAnnouncement] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
+  const [activeClassId, setActiveClassId] = useState('c1')
+  const [remote, setRemote] = useState<{ assignments: AssignmentRow[] | null; announcements: AnnouncementRow[] | null }>({
+    assignments: null,
+    announcements: null,
+  })
+  const connected = backendConfigured && Boolean(getSession())
+  const remoteAssignments = remote.assignments
+  const remoteAnnouncements = remote.announcements
+
+  useEffect(() => {
+    if (!connected) {
+      setRemote({ assignments: null, announcements: null })
+      return
+    }
+    let cancelled = false
+    Promise.all([listAssignments(activeClassId), listAnnouncements(activeClassId)])
+      .then(([assignments, announcements]) => {
+        if (!cancelled) setRemote({ assignments, announcements })
+      })
+      .catch(() => {
+        if (!cancelled) setRemote({ assignments: null, announcements: null })
+      })
+    return () => { cancelled = true }
+  }, [connected, activeClassId])
 
   const assignments = state.assignments
   const isStaff = settings.role === 'teacher' || settings.role === 'school' || settings.role === 'admin'
@@ -33,6 +66,59 @@ export function Teacher() {
     }))
     return entries.sort((a, b) => b.at - a.at).slice(0, 12)
   }, [assignments])
+
+  async function submitAssignment() {
+    if (!title.trim()) {
+      setNotice('برای ایجاد تکلیف، یک عنوان وارد کن.')
+      return
+    }
+    if (remoteAssignments !== null) {
+      try {
+        await createAssignment(activeClassId, title, '', dueDate || null)
+        setTitle('')
+        setChapterId('')
+        setDueDate('')
+        setNotice('تکلیف در پایگاه داده ثبت شد.')
+      } catch {
+        setNotice('ثبت تکلیف در پایگاه داده ممکن نشد؛ اتصال را بررسی کن.')
+      }
+      return
+    }
+    const assignment: Assignment = {
+      id: uid('assignment'),
+      title: title.trim(),
+      chapterId: chapterId || undefined,
+      dueDate,
+      createdAt: Date.now(),
+    }
+    update((previous) => ({ ...previous, assignments: [assignment, ...previous.assignments] }))
+    setTitle('')
+    setChapterId('')
+    setDueDate('')
+    setNotice('تکلیف ثبت شد.')
+  }
+
+  async function submitAnnouncement() {
+    const text = announcement.trim()
+    if (!text) return
+    if (remoteAnnouncements !== null) {
+      try {
+        const heading = text.split('\n')[0].slice(0, 60) || 'اطلاعیه'
+        await createAnnouncement(activeClassId, heading, text)
+        setAnnouncement('')
+        setNotice('اطلاعیه در پایگاه داده ثبت شد.')
+      } catch {
+        setNotice('ثبت اطلاعیه در پایگاه داده ممکن نشد؛ اتصال را بررسی کن.')
+      }
+      return
+    }
+    update((previous) => ({
+      ...previous,
+      announcements: [{ id: uid('announcement'), text, at: Date.now() }, ...previous.announcements],
+    }))
+    setAnnouncement('')
+    setNotice('اطلاعیه در همین مرورگر ثبت شد.')
+  }
 
   if (!isStaff) {
     return (
@@ -115,31 +201,33 @@ export function Teacher() {
             <Button
               variant="primary"
               className="mt-4 w-full !min-h-[44px]"
-              onClick={() => {
-                if (!title.trim()) {
-                  setNotice('برای ایجاد تکلیف، یک عنوان وارد کن.')
-                  return
-                }
-                const assignment: Assignment = {
-                  id: uid('assignment'),
-                  title: title.trim(),
-                  chapterId: chapterId || undefined,
-                  dueDate,
-                  createdAt: Date.now(),
-                }
-                update((previous) => ({ ...previous, assignments: [assignment, ...previous.assignments] }))
-                setTitle('')
-                setChapterId('')
-                setDueDate('')
-                setNotice('تکلیف ثبت شد.')
-              }}
+              onClick={() => { void submitAssignment() }}
             >
               ثبت تکلیف
             </Button>
             {notice ? <p className="mt-2 text-xs text-mint">{notice}</p> : null}
           </Card>
           <div className="space-y-3">
-            {assignments.length ? (
+            {remoteAssignments !== null ? (
+              remoteAssignments.length ? (
+                remoteAssignments.map((item) => (
+                  <Card key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <div>
+                      <p className="text-sm font-bold">{item.title}</p>
+                      <p className="mt-0.5 text-xs text-muted">
+                        ثبت در {formatDate(Date.parse(item.createdAt))}
+                        {item.dueAt ? ` · موعید ${formatDate(Date.parse(item.dueAt))}` : ''}
+                      </p>
+                    </div>
+                    <Badge tone="mint">از پایگاه داده</Badge>
+                  </Card>
+                ))
+              ) : (
+                <EmptyState emoji="📋" title="هنوز تکلیفی در این کلاس ثبت نشده">
+                  با فرم بالا اولین تکلیف را بساز.
+                </EmptyState>
+              )
+            ) : assignments.length ? (
               assignments.map((assignment) => (
                 <Card key={assignment.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
                   <div>
@@ -176,31 +264,35 @@ export function Teacher() {
             <Button
               variant="primary"
               className="mt-3 w-full !min-h-[44px]"
-              onClick={() => {
-                if (!announcement.trim()) return
-                update((previous) => ({
-                  ...previous,
-                  announcements: [{ id: uid('announcement'), text: announcement.trim(), at: Date.now() }, ...previous.announcements],
-                }))
-                setAnnouncement('')
-                setNotice('اطلاعیه در همین مرورگر ثبت شد.')
-              }}
+              onClick={() => { void submitAnnouncement() }}
             >
               ذخِره
             </Button>
             <p className="mt-3 text-[11px] leading-5 text-muted">ارسال اطلاعیه به کلاس‌ها به پشتیبان و سیستم اعلان نیاز دارد.</p>
           </Card>
           <div className="space-y-3">
-          {state.announcements.length ? (
-            state.announcements.map((item) => (
-              <Card key={item.id} className="p-4">
-                <p className="text-sm leading-6">{item.text}</p>
-                <p className="mt-2 text-xs text-muted">{formatDate(item.at)}</p>
-              </Card>
-            ))
-          ) : (
-            <Card className="p-4 text-sm text-muted">هنوز اطلاعیه‌ای ثبت نشده است.</Card>
-          )}
+            {remoteAnnouncements !== null ? (
+              remoteAnnouncements.length ? (
+                remoteAnnouncements.map((item) => (
+                  <Card key={item.id} className="p-4">
+                    <p className="text-sm font-bold">{item.title}</p>
+                    <p className="mt-1 whitespace-pre-line text-sm leading-6">{item.body ?? ''}</p>
+                    <p className="mt-2 text-xs text-muted">{formatDate(Date.parse(item.createdAt))} · از پایگاه داده</p>
+                  </Card>
+                ))
+              ) : (
+                <Card className="p-4 text-sm text-muted">هنوز اطلاعیه‌ای در این کلاس ثبت نشده است.</Card>
+              )
+            ) : state.announcements.length ? (
+              state.announcements.map((item) => (
+                <Card key={item.id} className="p-4">
+                  <p className="text-sm leading-6">{item.text}</p>
+                  <p className="mt-2 text-xs text-muted">{formatDate(item.at)}</p>
+                </Card>
+              ))
+            ) : (
+              <Card className="p-4 text-sm text-muted">هنوز اطلاعیه‌ای ثبت نشده است.</Card>
+            )}
           </div>
           <Card className="p-5">
             <h3 className="text-sm font-bold">راهنمای اطلاعیه‌های مناسب</h3>
