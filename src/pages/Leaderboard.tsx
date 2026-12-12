@@ -1,5 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Badge, Card, SectionHead, Tabs } from '../components/UI'
+import {
+  backendConfigured,
+  classLeaderboard,
+  currentRole,
+  getSession,
+  listClasses,
+} from '../lib/backend'
+import type { LeaderboardEntry } from '../lib/backend'
 
 const levels = {
   school: {
@@ -36,6 +44,42 @@ const levels = {
 export function Leaderboard() {
   const [level, setLevel] = useState<'school' | 'region' | 'national'>('school')
   const data = levels[level]
+  const connected = backendConfigured && Boolean(getSession())
+  const [realRows, setRealRows] = useState<LeaderboardEntry[] | null>(null)
+  const [realClass, setRealClass] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!connected) {
+      setRealRows(null)
+      setRealClass(null)
+      return
+    }
+    let cancelled = false
+    currentRole()
+      .then((role) => {
+        if (!['teacher', 'admin'].includes(role)) {
+          if (!cancelled) setRealRows(null)
+          return null
+        }
+        return listClasses()
+      })
+      .then((classes) => {
+        if (cancelled || !classes || !classes.length) return null
+        const first = classes[0]
+        setRealClass(first.name)
+        return classLeaderboard(first.id)
+      })
+      .then((rows) => {
+        if (!cancelled && Array.isArray(rows)) setRealRows(rows)
+      })
+      .catch(() => {
+        if (!cancelled) setRealRows(null)
+      })
+    return () => { cancelled = true }
+  }, [connected])
+
+  const isReal = level === 'school' && realRows !== null
+  const real = isReal ? realRows : null
 
   return (
     <div>
@@ -47,27 +91,44 @@ export function Leaderboard() {
       <Tabs tabs={[{ id: 'school', label: 'مدرسه' }, { id: 'region', label: 'منطقه' }, { id: 'national', label: 'کشوری' }]} active={level} onChange={(value) => setLevel(value as typeof level)} />
       <Card className="mt-5 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2 px-4 py-3">
-          <span className="text-xs font-semibold text-muted">{data.label} · {data.rows.length} ردیف نمایشی</span>
-          <Badge tone="amber">داده‌ی نمونه</Badge>
+          <span className="text-xs font-semibold text-muted">
+            {isReal ? `${realClass ?? 'کلاس'} · ${real?.length ?? 0} دانش‌آموز` : `${data.label} · ${data.rows.length} ردیف نمایشی`}
+          </span>
+          {isReal ? <Badge tone="mint">داده‌ی واقعی</Badge> : <Badge tone="amber">داده‌ی نمونه</Badge>}
         </div>
         <div className="p-4 sm:p-5">
-          <p className="text-xs leading-6 text-muted">{data.note}</p>
+          <p className="text-xs leading-6 text-muted">
+            {isReal ? 'بر اساس آزمون‌های ثبت‌شده در همین کلاس؛ دقت به‌صورت میانگین وزنی نمایش داده می‌شود.' : data.note}
+          </p>
           <div className="mt-4 overflow-x-auto">
             <table>
               <thead>
-                <tr><th>رتبه</th><th>نام/شناسه</th><th>دقت</th><th>پیشرفت</th><th>پایداری</th><th>امتیاز ترکیبی</th></tr>
+                {isReal ? (
+                  <tr><th>رتبه</th><th>نام/شناسه</th><th>آزمون‌ها</th><th>دقت</th></tr>
+                ) : (
+                  <tr><th>رتبه</th><th>نام/شناسه</th><th>دقت</th><th>پیشرفت</th><th>پایداری</th><th>امتیاز ترکیبی</th></tr>
+                )}
               </thead>
               <tbody>
-                {data.rows.map((row) => (
-                  <tr key={`${level}-${row.rank}`}>
-                    <td className="num font-bold">{row.rank}</td>
-                    <td className="font-semibold">{row.name}</td>
-                    <td className="num">{row.accuracy}٪</td>
-                    <td className="num">+{row.improvement}</td>
-                    <td className="num">{row.consistency}٪</td>
-                    <td className="num font-bold text-primary">{row.score}</td>
-                  </tr>
-                ))}
+                {real
+                  ? real.map((row, index) => (
+                      <tr key={`real-${index}`}>
+                        <td className="num font-bold">{index + 1}</td>
+                        <td className="font-semibold">{row.name}</td>
+                        <td className="num">{row.attempts}</td>
+                        <td className="num font-bold text-primary">{row.accuracy}٪</td>
+                      </tr>
+                    ))
+                  : data.rows.map((row) => (
+                      <tr key={`${level}-${row.rank}`}>
+                        <td className="num font-bold">{row.rank}</td>
+                        <td className="font-semibold">{row.name}</td>
+                        <td className="num">{row.accuracy}٪</td>
+                        <td className="num">+{row.improvement}</td>
+                        <td className="num">{row.consistency}٪</td>
+                        <td className="num font-bold text-primary">{row.score}</td>
+                      </tr>
+                    ))}
               </tbody>
             </table>
           </div>
@@ -79,7 +140,9 @@ export function Leaderboard() {
         </div>
       </Card>
       <p className="mt-4 text-xs leading-6 text-muted">
-        برای رقابت چندنفره واقعی، داده‌های آزمون باید با احراز هویت و صفحه‌های امن ثبت شوند. در نسخه‌ی محلی هیچ امتیاز رتبه‌بندی واقعیی در سرور وجود ندارد.
+        {isReal
+          ? 'این جدول از آزمون‌های ثبت‌شده در پایگاه داده ساخته شده و فقط برای حساب معلم/مدیر نمایش داده می‌شود.'
+          : 'برای رقابت چندنفره واقعی، داده‌های آزمون باید با احراز هویت و صفحه‌های امن ثبت شوند. در نسخه‌ی محلی هیچ امتیاز رتبه‌بندی واقعی در سرور وجود ندارد.'}
       </p>
     </div>
   )

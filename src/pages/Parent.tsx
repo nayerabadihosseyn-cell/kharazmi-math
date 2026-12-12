@@ -1,5 +1,9 @@
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { chapters } from '../data/curriculum'
 import { Badge, Button, Card, ProgressBar, SectionHead } from '../components/UI'
+import { backendConfigured, getSession, listGuardianships, studentProgress } from '../lib/backend'
+import type { ProgressEntry } from '../lib/backend'
 
 const sample = [
   { chapter: 'فصل ۱ · مجموعه‌ها و توان‌ها', mastery: 82, attempts: 5 },
@@ -9,6 +13,43 @@ const sample = [
 ]
 
 export function Parent() {
+  const connected = backendConfigured && Boolean(getSession())
+  const [childName, setChildName] = useState<string | null>(null)
+  const [progress, setProgress] = useState<ProgressEntry[] | null>(null)
+
+  useEffect(() => {
+    if (!connected) {
+      setProgress(null)
+      setChildName(null)
+      return
+    }
+    let cancelled = false
+    listGuardianships()
+      .then((rows) => {
+        if (cancelled) return undefined
+        const first = rows[0] ?? null
+        setChildName(first ? first.studentName : null)
+        if (!first) {
+          setProgress([])
+          return undefined
+        }
+        return studentProgress(first.studentId)
+      })
+      .then((result) => {
+        if (!cancelled && Array.isArray(result)) setProgress(result)
+      })
+      .catch(() => {
+        if (!cancelled) setProgress(null)
+      })
+    return () => { cancelled = true }
+  }, [connected])
+
+  const realProgress = progress && progress.length ? progress : null
+  const totalAttempts = realProgress ? realProgress.reduce((sum, item) => sum + item.attempts, 0) : 0
+  const totalCorrect = realProgress ? realProgress.reduce((sum, item) => sum + item.correct, 0) : 0
+  const totalQuestions = realProgress ? realProgress.reduce((sum, item) => sum + item.total, 0) : 0
+  const overall = totalQuestions ? Math.round((totalCorrect / totalQuestions) * 100) : 0
+
   return (
     <div>
       <SectionHead
@@ -20,13 +61,13 @@ export function Parent() {
       <div className="grid gap-4 sm:grid-cols-3">
         <Card className="p-4">
           <p className="text-xs font-bold text-muted">تسلط کلی</p>
-          <p className="mt-1 text-2xl font-black">۶۹٪</p>
-          <p className="text-xs text-muted">میانگین نمایشی</p>
+          <p className="mt-1 text-2xl font-black">{realProgress ? `${overall}٪` : '۶۹٪'}</p>
+          <p className="text-xs text-muted">{realProgress ? 'برآوردشده از آزمون‌های ثبت‌شده' : 'میانگین نمایشی'}</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs font-bold text-muted">آزمون‌های اخیر</p>
-          <p className="mt-1 text-2xl font-black">۱۱</p>
-          <p className="text-xs text-muted">در بازه‌ی نمایشی</p>
+          <p className="mt-1 text-2xl font-black">{realProgress ? totalAttempts : 11}</p>
+          <p className="text-xs text-muted">{realProgress ? 'در پایگاه داده' : 'در بازه‌ی نمایشی'}</p>
         </Card>
         <Card className="p-4">
           <p className="text-xs font-bold text-muted">جلسه‌های مطالعه</p>
@@ -38,20 +79,36 @@ export function Parent() {
       <Card className="mt-5 p-5">
         <div className="flex items-center justify-between gap-3">
           <h3 className="text-sm font-bold">تسلط بر مفاهیم</h3>
-          <Badge tone="amber">داده‌ی نمونه</Badge>
+          {realProgress ? <Badge tone="mint">داده‌ی واقعی</Badge> : <Badge tone="amber">داده‌ی نمونه</Badge>}
         </div>
         <div className="mt-4 space-y-4">
-          {sample.map((item) => (
-            <div key={item.chapter}>
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <span className="font-semibold">{item.chapter}</span>
-                <span className="text-muted">{item.mastery}٪ · {item.attempts} آزمون</span>
-              </div>
-              <div className="mt-1.5">
-                <ProgressBar value={item.mastery} tone={item.mastery >= 70 ? 'mint' : 'accent'} />
-              </div>
-            </div>
-          ))}
+          {realProgress
+            ? realProgress.map((item) => {
+                const chapter = chapters.find((entry) => entry.id === item.chapterId)
+                const label = chapter ? `${chapter.number}. ${chapter.title}` : item.chapterId
+                return (
+                  <div key={item.chapterId}>
+                    <div className="flex items-center justify-between gap-3 text-xs">
+                      <span className="font-semibold">{label}</span>
+                      <span className="text-muted">{item.accuracy}٪ · {item.attempts} آزمون</span>
+                    </div>
+                    <div className="mt-1.5">
+                      <ProgressBar value={item.accuracy} tone={item.accuracy >= 70 ? 'mint' : 'accent'} />
+                    </div>
+                  </div>
+                )
+              })
+            : sample.map((item) => (
+                <div key={item.chapter}>
+                  <div className="flex items-center justify-between gap-3 text-xs">
+                    <span className="font-semibold">{item.chapter}</span>
+                    <span className="text-muted">{item.mastery}٪ · {item.attempts} آزمون</span>
+                  </div>
+                  <div className="mt-1.5">
+                    <ProgressBar value={item.mastery} tone={item.mastery >= 70 ? 'mint' : 'accent'} />
+                  </div>
+                </div>
+              ))}
         </div>
       </Card>
 

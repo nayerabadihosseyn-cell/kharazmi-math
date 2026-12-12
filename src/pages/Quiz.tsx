@@ -6,6 +6,8 @@ import type { Question } from '../data/questions'
 import { useAppState } from '../hooks/useAppState'
 import { Badge, Button, Card, MathInline, ProgressBar, SectionHead } from '../components/UI'
 import { formatDuration } from '../lib/storage'
+import type { Attempt } from '../lib/types'
+import { backendConfigured, getSession, recordAttempt } from '../lib/backend'
 
 const COUNT_OPTIONS = [5, 10, 15]
 
@@ -49,6 +51,7 @@ export function Quiz() {
     const result = createAttempt(session.questions, session.answers, session.seconds, title)
     setSession({ ...session, finished: true })
     update((previous) => ({ ...previous, attempts: [result.attempt, ...previous.attempts] }))
+    persistAttempt(result.attempt)
   }, [session, timed, update])
 
   const start = () => {
@@ -57,12 +60,25 @@ export function Quiz() {
     setSession({ questions: test, answers: {}, current: 0, startedAt: Date.now(), seconds: 0, finished: false })
   }
 
+  function persistAttempt(attempt: Attempt) {
+    if (!backendConfigured || !getSession() || !session) return
+    const question = session.questions[0]
+    if (!question?.lessonId) return
+    void recordAttempt({
+      lessonId: question.lessonId,
+      chapterId: question.chapterId,
+      score: attempt.score,
+      total: attempt.total,
+    }).catch(() => {})
+  }
+
   const finish = () => {
     if (!session || session.finished) return
     const chapterTitle = chapters.find((chapter) => chapter.id === session.questions[0]?.chapterId)?.title
     const result = createAttempt(session.questions, session.answers, session.seconds, chapterTitle ? `آزمون ${chapterTitle}` : 'آزمون')
     setSession({ ...session, finished: true, attemptId: result.attempt.id })
     update((previous) => ({ ...previous, attempts: [result.attempt, ...previous.attempts] }))
+    persistAttempt(result.attempt)
   }
 
   if (!session) {
